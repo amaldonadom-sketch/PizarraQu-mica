@@ -1388,7 +1388,7 @@
       renderBacklinksAndTags();
     });
 
-    function renderNotebookTree() {
+   function renderNotebookTree() {
       const cont = document.getElementById('notebookTreeContainer');
       cont.innerHTML = '';
       workspace.notebooks.forEach(nb => {
@@ -1396,11 +1396,22 @@
         nbDiv.className = 'rounded-xl bg-slate-900/80 border border-slate-800 p-2 space-y-1.5';
         nbDiv.innerHTML = `<div class="flex items-center justify-between font-bold text-sky-300">
           <span class="truncate"><i class="fa-solid fa-book mr-1.5"></i>${nb.name}</span>
-          <button class="nb-ren text-[10px] text-slate-400 hover:text-white"><i class="fa-solid fa-pen"></i></button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button class="nb-ren text-[10px] text-slate-400 hover:text-white" title="Renombrar"><i class="fa-solid fa-pen"></i></button>
+            ${workspace.notebooks.length > 1 ? '<button class="nb-del text-[10px] text-slate-500 hover:text-rose-400" title="Eliminar cuaderno"><i class="fa-solid fa-trash"></i></button>' : ''}
+          </div>
         </div>`;
         nbDiv.querySelector('.nb-ren').onclick = () => {
           const n = prompt('Nuevo nombre del cuaderno:', nb.name);
           if (n && n.trim()) { nb.name = n.trim(); renderNotebookTree(); saveWorkspacePersist(); }
+        };
+        const nbDelBtn = nbDiv.querySelector('.nb-del');
+        if (nbDelBtn) nbDelBtn.onclick = () => {
+          if (!confirm(`¿Eliminar el cuaderno "${nb.name}" y todos sus lienzos?`)) return;
+          const deletingActive = workspace.activeNotebookId === nb.id;
+          workspace.notebooks = workspace.notebooks.filter(x => x.id !== nb.id);
+          if (deletingActive) loadPageIntoBoard(getAllPages()[0].pg.id);
+          else { renderNotebookTree(); saveWorkspacePersist(); }
         };
 
         nb.folders.forEach(fl => {
