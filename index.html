@@ -83,6 +83,11 @@
       border-radius: 12px;
       transition: box-shadow 0.15s ease;
     }
+    .world-item iframe {
+      transform: translateZ(0);
+      will-change: transform;
+      backface-visibility: hidden;
+    }
     .world-item.locked { pointer-events: none; }
     .world-item.selected {
       outline: 2px dashed #38bdf8;
