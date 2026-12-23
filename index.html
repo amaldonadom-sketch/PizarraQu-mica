@@ -34,7 +34,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
   <style>
-    * {
+* {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
       user-select: none;
@@ -1414,12 +1414,16 @@
           else { renderNotebookTree(); saveWorkspacePersist(); }
         };
 
-        nb.folders.forEach(fl => {
+nb.folders.forEach(fl => {
           const flDiv = document.createElement('div');
           flDiv.className = 'pl-2 border-l border-slate-700/70 space-y-1';
           flDiv.innerHTML = `<div class="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
             <span class="truncate"><i class="fa-regular fa-folder-open mr-1"></i>${fl.name}</span>
-            <button class="fl-add-pg text-[10px] text-slate-400 hover:text-sky-300" title="Nuevo lienzo aquí">+ Lienzo</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button class="fl-add-pg text-[10px] text-slate-400 hover:text-sky-300" title="Nuevo lienzo aquí">+ Lienzo</button>
+              <button class="fl-ren text-[10px] text-slate-400 hover:text-white" title="Renombrar carpeta"><i class="fa-solid fa-pen"></i></button>
+              ${nb.folders.length > 1 ? '<button class="fl-del text-[10px] text-slate-500 hover:text-rose-400" title="Eliminar carpeta"><i class="fa-solid fa-trash"></i></button>' : ''}
+            </div>
           </div>`;
           flDiv.querySelector('.fl-add-pg').onclick = () => {
             const t = prompt('Nombre del nuevo lienzo infinito:', 'Nuevo Tema');
@@ -1427,6 +1431,18 @@
             const np = createDefaultPage(t.trim());
             fl.pages.push(np);
             loadPageIntoBoard(np.id);
+          };
+          flDiv.querySelector('.fl-ren').onclick = () => {
+            const n = prompt('Nuevo nombre de la carpeta:', fl.name);
+            if (n && n.trim()) { fl.name = n.trim(); renderNotebookTree(); saveWorkspacePersist(); }
+          };
+          const flDelBtn = flDiv.querySelector('.fl-del');
+          if (flDelBtn) flDelBtn.onclick = () => {
+            if (!confirm(`¿Eliminar la carpeta "${fl.name}" y todos sus lienzos?`)) return;
+            const deletingActive = fl.pages.some(p => p.id === workspace.activePageId);
+            nb.folders = nb.folders.filter(x => x.id !== fl.id);
+            if (deletingActive) loadPageIntoBoard(getAllPages()[0].pg.id);
+            else { renderNotebookTree(); saveWorkspacePersist(); }
           };
 
           fl.pages.forEach(pg => {
@@ -3654,6 +3670,106 @@
       resizeCanvas();
       loadPageIntoBoard(workspace.activePageId || getAllPages()[0].pg.id);
     };
+    // =========================================================================
+    // 14. ATAJOS DE TECLADO (Alt + inicial en inglés + Ctrl+Z/Y/C/V)
+    // =========================================================================
+    function selectToolByName(toolName, label) {
+      state.tool = toolName;
+      document.querySelectorAll('[data-tool]').forEach(x => {
+        x.classList.toggle('active', x.getAttribute('data-tool') === toolName);
+      });
+      if (label) showToast(label, 'info');
+    }
+
+    function openFormulaShortcut(mode) {
+      const panel = document.getElementById('chemPanel');
+      panel.classList.remove('hidden');
+      state.formulaMode = mode;
+      updFormPrev();
+      setTimeout(() => document.getElementById('formulaInput')?.focus(), 40);
+      showToast(mode === 'chem' ? 'Fórmula Química (Alt+Q)' : 'Fórmula Matemática (Alt+M)', 'info');
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
+
+      // --- Ctrl / Cmd: Z (Deshacer), Y (Rehacer), C (Copiar sel.), V (Pegar sel./portapapeles), S (Drive) ---
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === 's') {
+          e.preventDefault();
+          if (typeof saveWorkspaceToDrive === 'function') saveWorkspaceToDrive();
+          return;
+        }
+        if (isTyping) return; // Respeta Ctrl+Z/Y/C/V nativo cuando escribes en notas o inputs
+
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          undo();
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          redo();
+        } else if (key === 'c') {
+          // Copia la selección interna del lienzo (trazos/elementos) si hay algo seleccionado
+          if (state.selectedStrokeIds.size || state.selectedItemIds.size) {
+            e.preventDefault();
+            state.clipboardInternal = {
+              strokes: state.strokes.filter(s => state.selectedStrokeIds.has(s.id)).map(s => JSON.parse(JSON.stringify(s))),
+              items: state.items.filter(it => state.selectedItemIds.has(it.id)).map(it => JSON.parse(JSON.stringify(it)))
+            };
+            showToast('Selección copiada (Ctrl+C)', 'success');
+          }
+        } else if (key === 'v') {
+          // Pega la selección interna si existe (si no, deja actuar al evento paste de imágenes/enlaces)
+          if (state.clipboardInternal && (state.clipboardInternal.strokes.length || state.clipboardInternal.items.length)) {
+            e.preventDefault();
+            const off = 32 / state.camera.zoom;
+            const ns = new Set(), ni = new Set();
+            state.clipboardInternal.strokes.forEach(s => {
+              const c = { ...s, id: uid(), points: s.points.map(p => ({ x: p.x + off, y: p.y + off, p: p.p })) };
+              state.strokes.push(c); ns.add(c.id);
+            });
+            state.clipboardInternal.items.forEach(it => {
+              const c = JSON.parse(JSON.stringify(it)); c.id = uid(); c.x += off; c.y += off;
+              state.items.push(c); ni.add(c.id);
+            });
+            state.selectedStrokeIds = ns; state.selectedItemIds = ni;
+            pushHistory(); renderWorldItems(); renderCanvas();
+            showToast('Pegado en lienzo (Ctrl+V)', 'success');
+          }
+        }
+        return;
+      }
+
+      // --- Alt + inicial en inglés (funciona aunque estés escribiendo) ---
+      if (e.altKey) {
+        const k = e.key.toLowerCase();
+        const handled = true;
+        switch (k) {
+          case 'p': selectToolByName('pen', 'Pen / Bolígrafo (Alt+P)'); break;
+          case 'h': selectToolByName('highlighter', 'Highlighter / Resaltador (Alt+H)'); break;
+          case 'e': selectToolByName('eraser', 'Eraser / Borrador (Alt+E)'); break;
+          case 'l': selectToolByName('select-lasso', 'Lasso / Lazo (Alt+L)'); break;
+          case 'r': selectToolByName('select-rect', 'Rect / Selector (Alt+R)'); break;
+          case 't': selectToolByName('note', 'Text / Nota Notion (Alt+T)'); break;
+          case 'g': selectToolByName('hand', 'Grab / Mano mover (Alt+G)'); break;
+          case 'm': openFormulaShortcut('math'); break;
+          case '=': openFormulaShortcut('math'); break; // Estilo Word
+          case 'q': openFormulaShortcut('chem'); break;
+          case 'd': openModal('molModal'); setTimeout(resizeMolCanvases, 50); showToast('Editor 2D/3D (Alt+D)', 'info'); break;
+          case 'b': openModal('ptModal'); renderPeriodicTable(); showToast('Tabla Periódica (Alt+B)', 'info'); break;
+          case 's': openModal('statsModal'); setTimeout(renderStatsTable, 50); showToast('Estadística (Alt+S)', 'info'); break;
+          case 'u': openModal('convModal'); populateConvUnits(); showToast('Unidades (Alt+U)', 'info'); break;
+          case 'c': document.getElementById('calcPanel').classList.toggle('hidden'); break;
+          case 'a': toggleAiDrawer(); break;
+          case 'k': togglePanel('labPanel'); break;
+          case 'n': toggleNotebookDrawer(); break;
+          default: return; // Si no es ninguno de estos, no bloquear Alt
+        }
+        if (handled) e.preventDefault();
+      }
+    });
   </script>
 </body>
 </html>
