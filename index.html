@@ -1209,15 +1209,91 @@
       showToast('Configuración guardada', 'success');
     };
 
-    document.getElementById('googleAuthBtn').onclick = async () => {
+ document.getElementById('googleAuthBtn').onclick = async () => {
       if (!fbAuth) { showToast('Primero pega tu JSON de Firebase en ⚙️ Configuración.', 'info'); openSettingsModal(); return; }
-      if (currentUser) { await fbAuth.signOut(); showToast('Sesión cerrada', 'info'); return; }
+      if (currentUser) {
+        await fbAuth.signOut();
+        localStorage.removeItem('pizarra_drive_token');
+        showToast('Sesión cerrada', 'info');
+        return;
+      }
       try {
         const provider = new firebase.auth.GoogleAuthProvider();
-        await fbAuth.signInWithPopup(provider);
-        showToast('Conectado con Google', 'success');
+        provider.addScope('https://www.googleapis.com/auth/drive.file');
+        const res = await fbAuth.signInWithPopup(provider);
+        const token = res.credential?.accessToken || '';
+        if (token) localStorage.setItem('pizarra_drive_token', token);
+        showToast('Conectado con Google y Drive', 'success');
       } catch (e) { showToast('Error Auth Google: ' + e.message, 'error'); }
     };
+    const DRIVE_BACKUP_NAME = 'pizarra_quimica_pro_backup.json';
+
+    function getDriveToken() {
+      const t = localStorage.getItem('pizarra_drive_token') || '';
+      if (!t) showToast('Vuelve a pulsar "Conectar Google" para autorizar Drive.', 'info');
+      return t;
+    }
+
+    async function saveWorkspaceToDrive() {
+      const token = getDriveToken(); if (!token) return;
+      syncActivePageToWorkspace();
+      const content = JSON.stringify(workspace);
+      try {
+        showToast('Guardando cuadernos en Google Drive...', 'info');
+        const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${DRIVE_BACKUP_NAME}' and trashed=false&fields=files(id,name)`, {
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        if (searchRes.status === 401) {
+          showToast('El permiso de Drive expiró. Desconecta y vuelve a conectar Google.', 'error');
+          return;
+        }
+        const searchData = await searchRes.json();
+        const existingId = searchData.files?.[0]?.id;
+
+        const metadata = { name: DRIVE_BACKUP_NAME, mimeType: 'application/json' };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', new Blob([content], { type: 'application/json' }));
+
+        const url = existingId
+          ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart`
+          : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+        const res = await fetch(url, {
+          method: existingId ? 'PATCH' : 'POST',
+          headers: { Authorization: 'Bearer ' + token },
+          body: form
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        showToast('Cuadernos respaldados en Google Drive', 'success');
+      } catch (e) { showToast('Error al guardar en Drive: ' + e.message, 'error'); }
+    }
+
+    async function loadWorkspaceFromDrive() {
+      const token = getDriveToken(); if (!token) return;
+      try {
+        showToast('Buscando respaldo en Google Drive...', 'info');
+        const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${DRIVE_BACKUP_NAME}' and trashed=false&fields=files(id,name)`, {
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        if (searchRes.status === 401) {
+          showToast('El permiso de Drive expiró. Desconecta y vuelve a conectar Google.', 'error');
+          return;
+        }
+        const searchData = await searchRes.json();
+        const fileId = searchData.files?.[0]?.id;
+        if (!fileId) { showToast('No hay respaldo previo en Drive.', 'info'); return; }
+
+        const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        const data = await fileRes.json();
+        if (data.notebooks) {
+          Object.assign(workspace, data);
+          loadPageIntoBoard(workspace.activePageId || getAllPages()[0].pg.id);
+          showToast('Cuadernos cargados desde Google Drive', 'success');
+        }
+      } catch (e) { showToast('Error al cargar de Drive: ' + e.message, 'error'); }
+    }
 
     document.getElementById('openShareBtn').onclick = () => openModal('shareModal');
     function joinRoom(code, isCreator = false) {
