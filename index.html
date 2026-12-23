@@ -2243,9 +2243,36 @@ nb.folders.forEach(fl => {
       el.textContent = latex;
     }
 
+   const ytDomCache = new Map(); // Guarda el iframe vivo de YouTube para que NO se ponga en negro
+
     function renderWorldItems() {
+      // Guardar iframes activos antes de limpiar
+      worldLayer.querySelectorAll('[data-item-id]').forEach(el => {
+        const id = el.getAttribute('data-item-id');
+        const it = state.items.find(x => x.id === id);
+        if (it && it.type === 'video' && it.youtubeId && it.playingInline) {
+          ytDomCache.set(id, el);
+        }
+      });
+      // Limpiar cache de videos eliminados o detenidos
+      for (const [id] of ytDomCache) {
+        const it = state.items.find(x => x.id === id);
+        if (!it || !it.playingInline) ytDomCache.delete(id);
+      }
+
       worldLayer.innerHTML = ''; bgWorldLayer.innerHTML = '';
       for (const item of state.items) {
+        // Si el video de YouTube ya está abierto, reusar su mismo nodo DOM sin recargarlo
+        if (item.type === 'video' && item.youtubeId && item.playingInline && ytDomCache.has(item.id)) {
+          const cached = ytDomCache.get(item.id);
+          cached.className = `world-item ${state.selectedItemIds.has(item.id) ? 'selected' : ''} ${item.locked ? 'locked' : ''}`;
+          cached.style.left = item.x + 'px';
+          cached.style.top = item.y + 'px';
+          if (item.w) cached.style.width = item.w + 'px';
+          if (item.h) cached.style.height = item.h + 'px';
+          (item.locked ? bgWorldLayer : worldLayer).appendChild(cached);
+          continue;
+        }
         const div = document.createElement('div');
         div.setAttribute('data-item-id', item.id);
         div.className = `world-item ${state.selectedItemIds.has(item.id) ? 'selected' : ''} ${item.locked ? 'locked' : ''}`;
